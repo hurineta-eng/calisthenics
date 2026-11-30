@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>אימון קליסטניקס</title>
+<style>
+:root{--bg:#eef6ff;--card:#fff;--fg:#10203a;--mut:#53647f;--line:#d6e4f5;--acc:#1666d9;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0c1526;--card:#152238;--fg:#eef5ff;--mut:#a3b6d4;--line:#27395a;--acc:#69adff;--on:#08111f;color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:20px 16px 40px}
+.hero{background:linear-gradient(135deg,#1456d9,#0878a8 55%,#087a68);color:#fff;border-radius:18px;padding:22px;text-align:center}
+.hero h1{margin:0;font-size:26px}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:12px;overflow-wrap:anywhere}
+label{display:block;margin-top:10px;font-size:14px;color:var(--mut)}
+input:not([type=checkbox]):not([type=file]){width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+button{font:inherit;border:0;border-radius:12px;padding:11px 16px;background:var(--line);color:var(--fg);cursor:pointer}button:disabled{opacity:.5}
+.main{background:#ffd43b;color:#172b4d;font-weight:700;width:100%;margin-top:14px}.wide{width:100%;margin-top:10px}.wa{display:block;text-align:center;text-decoration:none;background:#08754f;color:#fff;font-weight:700;border-radius:12px;padding:12px}
+.check{display:flex;gap:8px;align-items:flex-start;color:var(--fg)}.check input{margin-top:5px;flex:none}
+#msg{margin-top:10px;font-weight:600}.mut{color:var(--mut);font-size:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+#appview{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg)}
+#bar{display:flex;gap:8px;justify-content:flex-end;padding:calc(6px + env(safe-area-inset-top,0px)) 12px 6px}#bar button{padding:5px 12px;font-size:14px}
+#appview iframe{flex:1;border:0;width:100%}
+</style>
+</head>
+<body>
+<main id="main" aria-live="polite"></main>
+<div id="appview" hidden><div id="bar"></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ====== fill these two (public values only! never the secret / service_role key) ======
+const SUPABASE_URL = 'https://sxqrcqktaungkcffhlzf.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_V--kizzTq4MS8QOzdo_P-A_2w4CtiaZ';
+const CONTACT = 'מי ששלח לך את הקישור';
+// optional: your WhatsApp number, digits only with country code (9725XXXXXXXX). Anyone who opens the site can see it.
+const OWNER_WHATSAPP = '';
+// =====================================================================================
+const main=document.getElementById('main'),appview=document.getElementById('appview'),bar=document.getElementById('bar');
+let sb,me=null,mode='login',busy=false;
+const PHONE=/^\+?[0-9]{9,15}$/;
+const QUIZ=[['q1','מה אתה הכי רוצה להשיג?','מטרה'],['q2','כמה מתח נקי אתה עושה ברצף, בערך?','מתח'],['q3','כמה שכיבות סמיכה ברצף, בערך?','שכיבות סמיכה'],['q4','עשית כבר עמידת ידיים? (לא / ליד קיר / בלי קיר)','עמידת ידיים'],['q5','כמה פעמים בשבוע אתה יכול להתאמן?','אימונים בשבוע']];
+function el(tag,props={},...kids){const e=document.createElement(tag);Object.assign(e,props);e.append(...kids.filter(k=>k!=null));return e}
+const btn=(text,fn,cls='')=>el('button',{type:'button',textContent:text,className:cls,onclick:fn});
+function screen(...kids){appview.hidden=true;appview.querySelector('iframe')?.remove();main.hidden=false;main.replaceChildren(el('div',{className:'hero'},el('h1',{textContent:'💪 אימון קליסטניקס'}),el('div',{textContent:'פרונט, עמידת ידיים ושכיבות בעמידת ידיים'})),...kids)}
+const codeOf=id=>String(id).slice(0,6).toUpperCase();
+const card=(...k)=>el('div',{className:'card'},...k);
+const say=t=>{const m=document.getElementById('msg');if(m)m.textContent=t};
+function errText(e){const m=String(e?.message||'').toLowerCase();if(m.includes('invalid login'))return'האימייל או הסיסמה לא נכונים.';if(m.includes('already registered'))return'האימייל הזה כבר רשום. נסה להתחבר.';if(m.includes('password'))return'הסיסמה צריכה להיות לפחות 8 תווים.';if(m.includes('rate'))return'יותר מדי ניסיונות. נסה שוב מאוחר יותר.';return'משהו השתבש. בדוק את החיבור ונסה שוב.'}
+
+function authScreen(){
+  const reg=mode=='register';
+  const quiz=()=>QUIZ.flatMap(([id,label])=>[el('label',{htmlFor:id,textContent:label}),el('input',{id,type:'text',required:true,maxLength:id=='q1'?150:60})]);
+  const field=(label,id,type,ac,extra={})=>[el('label',{htmlFor:id,textContent:label}),el('input',{id,type,autocomplete:ac,required:true,...extra})];
+  const tick=(id,text)=>el('label',{className:'check'},el('input',{type:'checkbox',id,required:true}),el('span',{textContent:text}));
+  const form=el('form',{className:'card'},
+    el('h2',{textContent:reg?'הרשמה':'התחברות',style:'margin:0'}),
+    ...(reg?[...field('שם','name','text','name',{maxLength:60}),...field('מספר טלפון','phone','tel','tel',{dir:'ltr',maxLength:20})]:[]),
+    ...field('אימייל','email','email','email',{dir:'ltr'}),
+    ...field(reg?'סיסמה חדשה (לפחות 8 תווים)':'סיסמה','pass','password',reg?'new-password':'current-password',{dir:'ltr',minLength:reg?8:1}),
+    ...(reg?[el('h3',{textContent:'שאלון קצר',style:'margin:18px 0 0'}),...quiz()]:[]),
+    ...(reg?[el('p',{className:'mut',textContent:'נשמרים: שם, טלפון, אימייל, תשובות השאלון והאימונים שתרשום. מנהל האפליקציה רואה בה את השם, הטלפון, האימייל והתשובות כדי לאשר אותך, ויש לו גישה טכנית לנתונים בשרת. למחיקה פנה ל: '+CONTACT+'.'}),tick('ok','קראתי מה נשמר ואני מסכים'),tick('par','אני מעל גיל 18, או שיש לי אישור מהורה')]:[]),
+    el('button',{type:'submit',className:'main',textContent:reg?'שלח בקשת הצטרפות':'כניסה'}),
+    el('div',{id:'msg',role:'alert'}));
+  form.onsubmit=async ev=>{ev.preventDefault();if(busy)return;busy=true;say('רגע…');
+    const v=id=>form.querySelector('#'+id).value;
+    const phone=reg?v('phone').replace(/[\s()-]/g,''):'';if(reg&&!PHONE.test(phone)){say('מספר הטלפון לא תקין.');busy=false;return}
+    try{const email=v('email').trim().toLowerCase(),password=v('pass');
+      const r=reg?await sb.auth.signUp({email,password,options:{data:{name:v('name').trim(),phone,about:reg?QUIZ.map(([id,,short])=>short+': '+v(id).trim()).join('\n'):''}}}):await sb.auth.signInWithPassword({email,password});
+      if(r.error)throw r.error;
+      if(!r.data.session){say('צריך לאשר את האימייל. פנה למנהל האפליקציה.');return}
+      await route()}catch(e){say(errText(e))}finally{busy=false}};
+  screen(form,btn(reg?'יש לי כבר חשבון':'אין לי חשבון, להרשמה',()=>{mode=reg?'login':'register';authScreen()},'wide'));
+}
+async function logout(){await sb.auth.signOut();me=null;mode='login';authScreen()}
+
+async function route(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){me=null;return authScreen()}
+  const {data,error}=await sb.from('profiles').select('id,name,status,is_admin').eq('id',session.user.id).single();
+  if(error)return screen(card(el('b',{textContent:'לא הצלחתי לטעון את החשבון.'})),btn('נסה שוב',route,'wide'),btn('יציאה',logout,'wide'));
+  me=data;
+  if(me.is_admin||me.status=='approved')return openProgram();
+  const rejected=me.status=='rejected';
+  const wa=!rejected&&/^[0-9]{10,15}$/.test(OWNER_WHATSAPP)?card(el('b',{textContent:'עוד צעד אחד'}),el('p',{textContent:'שלח את ההודעה מהוואטסאפ של המספר שנרשמת איתו. בלי זה אי אפשר לוודא שזה אתה.'}),el('a',{className:'wa',target:'_blank',rel:'noopener',textContent:'📲 שלח הודעה בוואטסאפ',href:'https://wa.me/'+OWNER_WHATSAPP+'?text='+encodeURIComponent('היי, נרשמתי לאימון הקליסטניקס. שמי '+me.name+'. קוד הבקשה: '+codeOf(me.id))})):null;
+  screen(card(el('h2',{textContent:rejected?'הבקשה לא אושרה':'⏳ מחכה לאישור',style:'margin:0'}),el('p',{textContent:rejected?'אם זו טעות, פנה ל: '+CONTACT:'הבקשה נשלחה. אחרי שמנהל האפליקציה יאשר אותך, התוכנית תיפתח.'})),...(wa?[wa]:[]),btn('בדוק שוב',route,'wide'),btn('יציאה',logout,'wide'));
+}
+
+// storage bridge: the program saves through this, each user only to their own rows
+function bridge(uid){
+  const out=(r)=>{if(r.error)throw r.error;return r.data};
+  return{
+    doc:path=>({
+      get:async()=>{const row=out(await sb.from('user_data').select('data').eq('user_id',uid).eq('path',path).maybeSingle());return{exists:!!row,data:()=>row.data}},
+      set:async data=>{out(await sb.from('user_data').upsert({user_id:uid,path,data},{onConflict:'user_id,path'}))}
+    }),
+    collection:name=>{const q={orderBy:()=>q,limit:()=>q,get:async()=>{const rows=out(await sb.from('user_data').select('path,data').eq('user_id',uid).like('path',name+'/%').order('path',{ascending:false}).limit(500));return{docs:rows.map(x=>({id:x.path.slice(name.length+1),data:()=>x.data}))}}};return q}
+  };
+}
+async function openProgram(){
+  const {data,error}=await sb.from('app_content').select('html').eq('id',1).maybeSingle();
+  if(error||!data){
+    screen(card(el('b',{textContent:error?'לא הצלחתי לטעון את התוכנית.':'התוכנית עוד לא הועלתה.'})),me.is_admin?btn('למסך הניהול',admin,'main'):btn('נסה שוב',route,'wide'),btn('יציאה',logout,'wide'));return}
+  const db=bridge(me.id);
+  window.caliUid=me.id;window.caliClaude={use:async n=>n=='db'?db:null};
+  main.hidden=true;appview.hidden=false;appview.querySelector('iframe')?.remove();
+  bar.replaceChildren(...[me.is_admin?btn('ניהול',admin):null,btn('יציאה',logout)].filter(Boolean));
+  appview.append(el('iframe',{title:'תוכנית האימון',srcdoc:data.html}));
+}
+
+async function admin(){
+  if(!me?.is_admin)return route();
+  screen(card(el('b',{textContent:'טוען…'})));
+  const {data,error}=await sb.from('profiles').select('id,name,email,phone,about,status,is_admin,created_at').order('created_at',{ascending:false}).limit(1000);
+  if(error)return screen(card(el('b',{textContent:'לא הצלחתי לטעון את הרשימה.'})),btn('נסה שוב',admin,'wide'));
+  const set=async(u,status,b)=>{b.disabled=true;const r=await sb.from('profiles').update({status}).eq('id',u.id).select('id');if(r.error||!r.data.length){say('העדכון נכשל. נסה שוב.');b.disabled=false}else admin()};
+  const person=u=>card(el('b',{textContent:u.name||'(בלי שם)'}),el('div',{dir:'ltr',style:'text-align:right'},PHONE.test(u.phone||'')?el('a',{href:'tel:'+u.phone,textContent:u.phone,style:'color:var(--acc)'}):'(בלי טלפון)'),el('div',{dir:'ltr',textContent:u.email,style:'text-align:right'}),u.about?el('div',{textContent:u.about,style:'white-space:pre-line;margin:8px 0'}):null,el('div',{className:'mut',textContent:'נרשם: '+new Date(u.created_at).toLocaleDateString('he-IL')+' · קוד בקשה: '+codeOf(u.id)}),u.status=='pending'?el('div',{className:'mut',textContent:'לפני אישור: ודא שקיבלת הודעת וואטסאפ עם הקוד הזה, מהמספר שמופיע כאן.'}):null,
+    el('div',{className:'row'},...[u.status!='approved'?btn('✅ אשר',ev=>set(u,'approved',ev.target)):null,u.status!='rejected'?btn(u.status=='approved'?'בטל גישה':'❌ דחה',ev=>set(u,'rejected',ev.target)):null].filter(Boolean)));
+  const group=(title,status)=>{const l=data.filter(u=>!u.is_admin&&u.status==status);return[el('h2',{textContent:`${title} (${l.length})`}),...l.map(person)]};
+  const file=el('input',{type:'file',id:'prog',accept:'.html,text/html'});
+  file.onchange=async()=>{const f=file.files[0];if(!f)return;say('מעלה…');try{const html=await f.text();if(!html.includes('caliClaude')){say('זה לא קובץ התוכנית. בחר את program.html');return}const r=await sb.from('app_content').upsert({id:1,html});say(r.error?'ההעלאה נכשלה.':'✓ התוכנית הועלתה.')}catch(e){say('ההעלאה נכשלה.')}file.value=''};
+  screen(el('div',{id:'msg',role:'alert'}),...group('⏳ מחכים לאישור','pending'),...group('✅ מאושרים','approved'),...group('❌ נדחו','rejected'),card(el('label',{htmlFor:'prog',textContent:'העלאת קובץ התוכנית (program.html). רק קובץ שקיבלת ואתה סומך עליו.'}),file),btn('רענן',admin,'wide'),btn('פתח את התוכנית',openProgram,'wide'),btn('יציאה',logout,'wide'));
+}
+
+if(!window.supabase)screen(card(el('b',{textContent:'לא הצלחתי לטעון. בדוק את החיבור ורענן.'})));
+else if(SUPABASE_URL.startsWith('PUT-'))screen(card(el('b',{textContent:'האתר עוד לא מחובר: חסרים כתובת ומפתח ציבורי של Supabase.'})));
+else{sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);route().catch(()=>screen(card(el('b',{textContent:'לא הצלחתי להתחבר.'})),btn('נסה שוב',()=>location.reload(),'wide')))}
+</script>
+</body>
+</html>
